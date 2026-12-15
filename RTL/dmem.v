@@ -1,4 +1,4 @@
-module dmem#(parameter depth=256)(
+module dmem#(parameter depth=16)(
     input clk,
     input we,
     input [31:0]addr,
@@ -8,7 +8,6 @@ module dmem#(parameter depth=256)(
 );
 
 reg [7:0] mem[0:(depth*4)-1];
-
 always @(posedge clk)
 begin
     if (we)begin

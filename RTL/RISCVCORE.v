@@ -1,6 +1,19 @@
 module RISCVCORE (
-    input wire clk,
-    input wire rst
+    input  wire clk100,
+    input  wire rst,
+    output wire uart_txd
+);
+
+    // Divide 100 MHz board oscillator to 50 MHz on global clock network
+    (* DONT_TOUCH = "TRUE" *) reg clk_div = 1'b0;
+always @(posedge clk100) begin
+    clk_div <= ~clk_div;
+end
+
+wire clk;
+BUFG u_clk_bufg (
+    .I (clk_div),
+    .O (clk)
 );
 
     
@@ -274,18 +287,43 @@ module RISCVCORE (
     );
 
     
-    // STAGE 4: MEMORY ACCESS (MEM)
-    
-    wire [31:0] mem_dmem_rdata;
+   // STAGE 4: MEMORY ACCESS (MEM)
 
+    // 1. Address Decoder for Memory-Mapped UART
+    wire is_uart_data   = (mem_alu_result == 32'h1000_0000);
+    wire is_uart_status = (mem_alu_result == 32'h1000_0004);
+
+    // 2. Write-Enable Gating (blocks dmem when writing to UART)
+    wire dmem_we       = mem_write && !is_uart_data && !is_uart_status;
+    wire uart_tx_start = mem_write && is_uart_data;
+
+    // 3. UART Transmitter Instance
+    wire uart_busy;
+    uart_tx #(
+        .CLK_FREQ  (50_000_000),
+        .BAUD_RATE (115_200)
+    ) u_uart_tx (
+        .clk      (clk),
+        .rst      (rst),
+        .tx_start (uart_tx_start),
+        .tx_data  (mem_write_data[7:0]),
+        .tx       (uart_txd),
+        .busy     (uart_busy)
+    );
+
+    // 4. Data Memory
+    wire [31:0] mem_dmem_rdata;
     dmem dmem0 (
         .clk    (clk),
-        .we     (mem_write),
+        .we     (dmem_we),
         .addr   (mem_alu_result),
         .wdata  (mem_write_data),
         .funct3 (mem_funct3),
         .rdata  (mem_dmem_rdata)
     );
+
+    // 5. Read Mux (returns uart_busy for 0x1000_0004, otherwise RAM data)
+    wire [31:0] mem_read_data = is_uart_status ? {31'b0, uart_busy} : mem_dmem_rdata;
 
     // --- MEM/WB Pipeline Register ---
     wire [1:0]  wb_wb_sel;
@@ -296,7 +334,7 @@ module RISCVCORE (
         .rst            (rst),
         .reg_write_in   (mem_reg_write),
         .wb_sel_in      (mem_wb_sel),
-        .dmem_rdata_in  (mem_dmem_rdata),
+        .dmem_rdata_in  (mem_read_data),
         .alu_result_in  (mem_alu_result),
         .pc_plus4_in    (mem_pc_plus4),
         .imm_in         (mem_imm),
